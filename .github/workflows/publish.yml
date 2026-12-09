@@ -37,6 +37,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify tag matches package version
+        run: node scripts/check-tag-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
       - name: Publish
         # RELEASE_MODE lets the package's prepublish check pass outside the interactive release command.
         run: npm publish --provenance --access public
