@@ -9,31 +9,63 @@ const PKG_ROOT = path.resolve(__dirname, '..');
 
 // --- Mock @asqav/sdk before the node is required ---
 const initCalls = [];
+const clientCalls = [];
+const agentCreateCalls = [];
 const signCalls = [];
+const mockBehavior = { signImpl: null };
+let lastInitApiKey;
+
+function resetMock() {
+	initCalls.length = 0;
+	clientCalls.length = 0;
+	agentCreateCalls.length = 0;
+	signCalls.length = 0;
+	mockBehavior.signImpl = null;
+	lastInitApiKey = undefined;
+}
+
+function makeAgent(apiKey, opts) {
+	agentCreateCalls.push({ apiKey, name: opts.name });
+	return {
+		name: opts.name,
+		async sign(signOptions) {
+			signCalls.push(signOptions);
+			if (mockBehavior.signImpl) {
+				return mockBehavior.signImpl(signOptions);
+			}
+			return {
+				signature: 'base64-sig',
+				signatureId: `sig_${signCalls.length}`,
+				actionId: `act_${signCalls.length}`,
+				timestamp: '2026-05-29T00:00:00Z',
+				verificationUrl: `https://api.asqav.com/api/v1/verify/sig_${signCalls.length}`,
+				chainHash: 'deadbeef',
+				policyDecision: 'permit',
+			};
+		},
+	};
+}
 
 function installSdkMock() {
 	const sdkPath = require.resolve('@asqav/sdk', { paths: [PKG_ROOT] });
+	class FakeAsqavClient {
+		constructor(opts) {
+			this.opts = opts;
+			clientCalls.push(opts);
+		}
+		async createAgent(opts) {
+			return makeAgent(this.opts && this.opts.apiKey, opts);
+		}
+	}
 	const fakeExports = {
+		AsqavClient: FakeAsqavClient,
 		init(opts) {
 			initCalls.push(opts);
+			lastInitApiKey = opts && opts.apiKey;
 		},
 		Agent: {
 			async create(opts) {
-				return {
-					name: opts.name,
-					async sign(signOptions) {
-						signCalls.push(signOptions);
-						// Deterministic mocked receipt keyed off the action type
-						return {
-							signature: 'base64-sig',
-							signatureId: `sig_${signCalls.length}`,
-							actionId: `act_${signCalls.length}`,
-							timestamp: '2026-05-29T00:00:00Z',
-							verificationUrl: `https://api.asqav.com/api/v1/verify/sig_${signCalls.length}`,
-							chainHash: 'deadbeef',
-						};
-					},
-				};
+				return makeAgent(lastInitApiKey, opts);
 			},
 		},
 	};
@@ -74,8 +106,7 @@ function makeContext({ items, params, credentials, continueOnFail }) {
 }
 
 test('signs two input items and attaches the mocked receipt to each', async () => {
-	initCalls.length = 0;
-	signCalls.length = 0;
+	resetMock();
 
 	const items = [{ json: { a: 1 } }, { json: { b: 2 } }];
 	const ctx = makeContext({
@@ -95,9 +126,13 @@ test('signs two input items and attaches the mocked receipt to each', async () =
 	const out = result[0];
 	assert.strictEqual(out.length, 2);
 
-	// init() called once per execute with the credential key
-	assert.strictEqual(initCalls.length, 1);
-	assert.deepStrictEqual(initCalls[0], { apiKey: 'sk_test_123' });
+	// Per-execution client with the credential key; no module-global init
+	assert.strictEqual(clientCalls.length, 1);
+	assert.deepStrictEqual(clientCalls[0], { apiKey: 'sk_test_123' });
+	assert.strictEqual(initCalls.length, 0);
+	// Both items default to agent "n8n", so Agent.create runs once per execution
+	assert.strictEqual(agentCreateCalls.length, 1);
+	assert.deepStrictEqual(agentCreateCalls[0], { apiKey: 'sk_test_123', name: 'n8n' });
 
 	// Each output item carries the mocked signatureId and preserves original json
 	assert.strictEqual(out[0].json.a, 1);
@@ -117,7 +152,7 @@ test('signs two input items and attaches the mocked receipt to each', async () =
 });
 
 test('parses a JSON string context value', async () => {
-	signCalls.length = 0;
+	resetMock();
 	const ctx = makeContext({
 		items: [{ json: {} }],
 		credentials: { apiKey: 'sk' },
@@ -131,21 +166,23 @@ test('parses a JSON string context value', async () => {
 });
 
 test('continueOnFail passes failing item through with an error field', async () => {
-	signCalls.length = 0;
+	resetMock();
 
-	// Reinstall an SDK mock whose sign() throws on the first item
-	const sdkPath = require.resolve('@asqav/sdk', { paths: [PKG_ROOT] });
 	let call = 0;
-	require.cache[sdkPath].exports.Agent.create = async (opts) => ({
-		name: opts.name,
-		async sign(signOptions) {
-			call += 1;
-			if (call === 1) {
-				throw new Error('boom from sign');
-			}
-			return { signatureId: `sig_${call}`, verificationUrl: 'u', actionId: 'a', signature: 's', timestamp: 't' };
-		},
-	});
+	mockBehavior.signImpl = async () => {
+		call += 1;
+		if (call === 1) {
+			throw new Error('boom from sign');
+		}
+		return {
+			signatureId: `sig_${call}`,
+			verificationUrl: 'u',
+			actionId: 'a',
+			signature: 's',
+			timestamp: 't',
+			policyDecision: 'permit',
+		};
+	};
 
 	const items = [{ json: { a: 1 } }, { json: { b: 2 } }];
 	const ctx = makeContext({
@@ -168,4 +205,120 @@ test('continueOnFail passes failing item through with an error field', async () 
 	assert.strictEqual(out[0].json.error, 'boom from sign');
 	assert.strictEqual(out[0].json.asqavReceipt, undefined);
 	assert.strictEqual(out[1].json.asqavReceipt.signatureId, 'sig_2');
+});
+
+test('deny receipt fails only that item; permit and allow pass', async () => {
+	resetMock();
+
+	let call = 0;
+	mockBehavior.signImpl = async () => {
+		call += 1;
+		if (call === 1) {
+			return {
+				signatureId: 'sig_deny',
+				verificationUrl: 'u',
+				actionId: 'a',
+				signature: 's',
+				timestamp: 't',
+				policyDecision: 'deny',
+			};
+		}
+		if (call === 2) {
+			return {
+				signatureId: 'sig_allow',
+				verificationUrl: 'u',
+				actionId: 'a',
+				signature: 's',
+				timestamp: 't',
+				decision: 'allow',
+			};
+		}
+		return {
+			signatureId: 'sig_permit',
+			verificationUrl: 'u',
+			actionId: 'a',
+			signature: 's',
+			timestamp: 't',
+			policyDecision: 'permit',
+		};
+	};
+
+	const ctx = makeContext({
+		items: [{ json: { a: 1 } }, { json: { b: 2 } }, { json: { c: 3 } }],
+		credentials: { apiKey: 'sk' },
+		continueOnFail: true,
+		params: [
+			{ actionType: 'api:call', context: {}, options: {} },
+			{ actionType: 'api:call', context: {}, options: {} },
+			{ actionType: 'api:call', context: {}, options: {} },
+		],
+	});
+
+	const node = new Asqav();
+	const result = await node.execute.call(ctx);
+	const out = result[0];
+
+	assert.strictEqual(out.length, 3);
+	assert.strictEqual(out[0].json.a, 1);
+	assert.match(out[0].json.error, /policy decision blocked.*deny/);
+	assert.strictEqual(out[0].json.asqavReceipt, undefined);
+	assert.strictEqual(out[1].json.asqavReceipt.signatureId, 'sig_allow');
+	assert.strictEqual(out[2].json.asqavReceipt.signatureId, 'sig_permit');
+});
+
+test('deny receipt throws when continueOnFail is false', async () => {
+	resetMock();
+	mockBehavior.signImpl = async () => ({
+		signatureId: 'sig_deny',
+		verificationUrl: 'u',
+		actionId: 'a',
+		signature: 's',
+		timestamp: 't',
+		policyDecision: 'deny',
+	});
+
+	const ctx = makeContext({
+		items: [{ json: { a: 1 } }],
+		credentials: { apiKey: 'sk' },
+		continueOnFail: false,
+		params: [{ actionType: 'api:call', context: {}, options: {} }],
+	});
+
+	const node = new Asqav();
+	await assert.rejects(node.execute.call(ctx), /policy decision blocked.*deny/);
+});
+
+test('agent cache is execution-scoped: reused per key and name, recreated for a different key', async () => {
+	resetMock();
+
+	const run = (apiKey, agentNames) =>
+		new Asqav().execute.call(
+			makeContext({
+				items: agentNames.map(() => ({ json: {} })),
+				credentials: { apiKey },
+				continueOnFail: false,
+				params: agentNames.map((agentName) => ({
+					actionType: 'api:call',
+					context: {},
+					options: { agentName },
+				})),
+			}),
+		);
+
+	await run('sk_one', ['n8n', 'n8n', 'other']);
+	await run('sk_two', ['n8n']);
+	await run('sk_one', ['n8n']);
+
+	assert.deepStrictEqual(agentCreateCalls, [
+		{ apiKey: 'sk_one', name: 'n8n' },
+		{ apiKey: 'sk_one', name: 'other' },
+		{ apiKey: 'sk_two', name: 'n8n' },
+		{ apiKey: 'sk_one', name: 'n8n' },
+	]);
+	assert.deepStrictEqual(clientCalls, [
+		{ apiKey: 'sk_one' },
+		{ apiKey: 'sk_two' },
+		{ apiKey: 'sk_one' },
+	]);
+	assert.strictEqual(initCalls.length, 0);
 });
