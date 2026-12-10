@@ -5,7 +5,20 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { Agent, init } from '@asqav/sdk';
+import { AsqavClient } from '@asqav/sdk';
+
+function hashKey(apiKey: string): string {
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < apiKey.length; i++) {
+		const ch = apiKey.charCodeAt(i);
+		h1 = Math.imul(h1 ^ ch, 2654435761);
+		h2 = Math.imul(h2 ^ ch, 1597334677);
+	}
+	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
 
 export class Asqav implements INodeType {
 	description: INodeTypeDescription = {
@@ -110,9 +123,9 @@ export class Asqav implements INodeType {
 		const credentials = await this.getCredentials('asqavApi');
 		const apiKey = credentials.apiKey as string;
 
-		// init() sets module-global SDK config; call it per execution because the
-		// config is mutable global state that another node could have changed
-		init({ apiKey });
+		const keyHash = hashKey(apiKey ?? '');
+		const client = new AsqavClient({ apiKey });
+		const agentCache = new Map<string, ReturnType<typeof client.createAgent>>();
 
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
@@ -135,7 +148,15 @@ export class Asqav implements INodeType {
 					context = contextParam;
 				}
 
-				const agent = await Agent.create({ name: options.agentName ?? 'n8n' });
+				const agentName = options.agentName ?? 'n8n';
+				const cacheKey = `${keyHash}:${agentName}`;
+				let agentPromise = agentCache.get(cacheKey);
+				if (!agentPromise) {
+					agentPromise = client.createAgent({ name: agentName });
+					agentPromise.catch(() => agentCache.delete(cacheKey));
+					agentCache.set(cacheKey, agentPromise);
+				}
+				const agent = await agentPromise;
 
 				const signOptions: Parameters<typeof agent.sign>[0] = { actionType, context };
 				if (options.receiptType) {
@@ -149,6 +170,15 @@ export class Asqav implements INodeType {
 				}
 
 				const res = await agent.sign(signOptions);
+
+				const policyDecision = res.policyDecision ?? res.decision;
+				if ((policyDecision === 'allow' ? 'permit' : policyDecision) !== 'permit') {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Asqav policy decision blocked this action: ${policyDecision ?? 'missing'}`,
+						{ itemIndex },
+					);
+				}
 
 				const newItem: INodeExecutionData = {
 					json: { ...items[itemIndex].json, asqavReceipt: res },
