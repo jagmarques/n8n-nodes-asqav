@@ -7,6 +7,23 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { Agent, init } from '@asqav/sdk';
 
+const isText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+
+function parseContext(value: unknown): Record<string, unknown> {
+	if (value === undefined || value === null) return {};
+	if (typeof value === 'string' && value.trim() === '') return {};
+	const context: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+	if (typeof context !== 'object' || context === null || Array.isArray(context)) {
+		throw new Error('Context must be a JSON object');
+	}
+	return context as Record<string, unknown>;
+}
+
+function withText(error: unknown): Error {
+	if (error instanceof Error && isText(error.message)) return error;
+	return new Error('Asqav refused the action without a reason', { cause: error });
+}
+
 export class Asqav implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Asqav: Sign Action',
@@ -117,23 +134,13 @@ export class Asqav implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
 				const actionType = this.getNodeParameter('actionType', itemIndex) as string;
-				const contextParam = this.getNodeParameter('context', itemIndex, {}) as
-					| Record<string, unknown>
-					| string;
+				const context = parseContext(this.getNodeParameter('context', itemIndex, {}));
 				const options = this.getNodeParameter('options', itemIndex, {}) as {
 					agentName?: string;
 					receiptType?: string;
 					riskClass?: string;
 					complianceMode?: boolean;
 				};
-
-				let context: Record<string, unknown> = {};
-				if (typeof contextParam === 'string') {
-					const trimmed = contextParam.trim();
-					context = trimmed === '' ? {} : (JSON.parse(trimmed) as Record<string, unknown>);
-				} else if (contextParam && typeof contextParam === 'object') {
-					context = contextParam;
-				}
 
 				const agent = await Agent.create({ name: options.agentName ?? 'n8n' });
 
@@ -149,6 +156,9 @@ export class Asqav implements INodeType {
 				}
 
 				const res = await agent.sign(signOptions);
+				if (!isText(res.signatureId) || !isText(res.signature)) {
+					throw new Error('Asqav answered without a signature');
+				}
 
 				const newItem: INodeExecutionData = {
 					json: { ...items[itemIndex].json, asqavReceipt: res },
@@ -158,15 +168,16 @@ export class Asqav implements INodeType {
 					newItem.binary = items[itemIndex].binary;
 				}
 				returnData.push(newItem);
-			} catch (error) {
+			} catch (caught) {
+				const error = withText(caught);
 				if (this.continueOnFail()) {
 					returnData.push({
-						json: { ...items[itemIndex].json, error: (error as Error).message },
+						json: { ...items[itemIndex].json, error: error.message },
 						pairedItem: { item: itemIndex },
 					});
 					continue;
 				}
-				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex });
+				throw new NodeOperationError(this.getNode(), error, { itemIndex });
 			}
 		}
 
