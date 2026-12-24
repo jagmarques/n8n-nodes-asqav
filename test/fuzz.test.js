@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { AGENT, RECEIPT, run, fuzz } = require('./fuzz.js');
+const { AGENT, RECEIPT, TEXT_RECEIPT, DEFAULT_RECEIPT, run, fuzz } = require('./fuzz.js');
 
 const answer = (body, status = 200) => ({ status, body: JSON.stringify(body) });
 const brokenRule = (changes, continueOnFail = true) =>
@@ -26,6 +26,30 @@ const brokenRule = (changes, continueOnFail = true) =>
 for (const context of [undefined, null, '', '  ', '{}', '{"a":1}', { a: 1 }]) {
 	test(`signs with the context ${JSON.stringify(context)}`, async () => {
 		assert.strictEqual(await brokenRule({ context }, false), null);
+	});
+}
+
+const RECEIPTS = { default: DEFAULT_RECEIPT, envelope: RECEIPT, text: TEXT_RECEIPT };
+for (const [form, receipt] of Object.entries(RECEIPTS)) {
+	for (const options of [{}, { complianceMode: true }]) {
+		test(`signs the ${form} receipt with the options ${JSON.stringify(options)}`, async () => {
+			assert.strictEqual(await brokenRule({ receipt: answer(receipt), options }, false), null);
+		});
+	}
+}
+
+for (const part of ['alg', 'kid', 'sig']) {
+	for (const value of [undefined, null, true, 0, '', ' ', ['x'], {}]) {
+		test(`refuses a signature with ${part} ${JSON.stringify(value)}`, async () => {
+			const signature = { ...RECEIPT.signature, [part]: value };
+			assert.strictEqual(await brokenRule({ receipt: answer({ ...RECEIPT, signature }) }), null);
+		});
+	}
+}
+
+for (const changes of [{ context: '[1]' }, { receipt: answer({ ...RECEIPT, signature: {} }) }]) {
+	test(`stops at the item for ${Object.keys(changes)[0]}`, async () => {
+		assert.strictEqual(await brokenRule(changes, false), null);
 	});
 }
 

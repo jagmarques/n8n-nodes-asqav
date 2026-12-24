@@ -1,5 +1,6 @@
 import type {
 	IExecuteFunctions,
+	INode,
 	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
@@ -9,12 +10,16 @@ import { Agent, init } from '@asqav/sdk';
 
 const isText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
 
-function parseContext(value: unknown): Record<string, unknown> {
+const isSignature = (value: unknown): boolean =>
+	isText(value) ||
+	['alg', 'kid', 'sig'].every((part) => isText((value as Record<string, unknown> | null)?.[part]));
+
+function parseContext(value: unknown, node: INode, itemIndex: number): Record<string, unknown> {
 	if (value === undefined || value === null) return {};
 	if (typeof value === 'string' && value.trim() === '') return {};
 	const context: unknown = typeof value === 'string' ? JSON.parse(value) : value;
 	if (typeof context !== 'object' || context === null || Array.isArray(context)) {
-		throw new Error('Context must be a JSON object');
+		throw new NodeOperationError(node, 'Context must be a JSON object', { itemIndex });
 	}
 	return context as Record<string, unknown>;
 }
@@ -134,7 +139,11 @@ export class Asqav implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
 				const actionType = this.getNodeParameter('actionType', itemIndex) as string;
-				const context = parseContext(this.getNodeParameter('context', itemIndex, {}));
+				const context = parseContext(
+					this.getNodeParameter('context', itemIndex, {}),
+					this.getNode(),
+					itemIndex,
+				);
 				const options = this.getNodeParameter('options', itemIndex, {}) as {
 					agentName?: string;
 					receiptType?: string;
@@ -156,8 +165,10 @@ export class Asqav implements INodeType {
 				}
 
 				const res = await agent.sign(signOptions);
-				if (!isText(res.signatureId) || !isText(res.signature)) {
-					throw new Error('Asqav answered without a signature');
+				if (!isText(res.signatureId) || !isSignature(res.signature)) {
+					throw new NodeOperationError(this.getNode(), 'Asqav answered without a signature', {
+						itemIndex,
+					});
 				}
 
 				const newItem: INodeExecutionData = {

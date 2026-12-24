@@ -8,6 +8,8 @@ const path = require('node:path');
 const { NodeOperationError } = require('n8n-workflow');
 const { Asqav } = require(path.resolve(__dirname, '../dist/nodes/Asqav/Asqav.node.js'));
 
+const DEFAULT_RECEIPT = require('./default-receipt.json');
+
 const API_KEY = 'sk_test_fuzz';
 const AGENT = {
 	agent_id: 'agent-1',
@@ -18,12 +20,18 @@ const AGENT = {
 	capabilities: [],
 	created_at: 0,
 };
-const RECEIPT = {
+const TEXT_RECEIPT = {
 	signature: 'c2ln',
 	signature_id: 'sig-1',
 	action_id: 'act-1',
 	timestamp: 0,
 	verification_url: 'https://example.invalid/sig-1',
+};
+const RECEIPT = {
+	...TEXT_RECEIPT,
+	signature: { alg: 'ML-DSA-65', kid: 'issuer-1', sig: 'c2ln' },
+	payload: { type: 'protectmcp:decision' },
+	anchors: [],
 };
 const ODD = [null, true, 0, '', ' ', 'x', [], ['sig-1'], {}, { toString: null }];
 const BODIES = ['', '{', 'null', '[]', '5', '"x"', '{}', '<html></html>', '{"error":""}', '{"detail":[]}'];
@@ -51,6 +59,10 @@ function randomAnswer(r, good) {
 	if (kind < 0.5) return { status: 200, body: JSON.stringify(good) };
 	if (kind < 0.8) {
 		const member = r.pick(Object.keys(good));
+		if (member === 'signature' && typeof good.signature === 'object' && r.next() < 0.5) {
+			const signature = { ...good.signature, [r.pick(['alg', 'kid', 'sig'])]: r.pick(ODD) };
+			return { status: 200, body: JSON.stringify({ ...good, signature }) };
+		}
 		return { status: 200, body: JSON.stringify({ ...good, [member]: r.pick(ODD) }) };
 	}
 	if (kind < 0.9) return { refused: true };
@@ -67,7 +79,7 @@ function make(r) {
 			context: r.pick(CONTEXTS),
 			options: r.pick([{}, { agentName: 'a' }, { riskClass: 'high' }, { receiptType: 'protectmcp:decision' }, { complianceMode: true }]),
 			agent: randomAnswer(r, AGENT),
-			receipt: randomAnswer(r, RECEIPT),
+			receipt: randomAnswer(r, r.pick([RECEIPT, TEXT_RECEIPT])),
 		})),
 	};
 }
@@ -78,6 +90,11 @@ function respond({ refused, status, body }) {
 }
 
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
+
+function isSignature(value) {
+	if (typeof value !== 'object' || value === null) return isText(value);
+	return isText(value.alg) && isText(value.kid) && isText(value.sig);
+}
 
 function parsed({ refused, status, body }) {
 	if (refused || status < 200 || status > 299 || status === 204) return undefined;
@@ -103,9 +120,10 @@ function contextIsUsable(context) {
 }
 
 function mustSign({ actionType, context, agent, receipt }) {
-	const good = (answer, body) => answer.status === 200 && answer.body === JSON.stringify(body);
+	const good = (answer, ...bodies) =>
+		answer.status === 200 && bodies.some((body) => answer.body === JSON.stringify(body));
 	const plain = actionType === 'api:call' && !String(context).includes('ud800');
-	return plain && contextIsUsable(context) && good(agent, AGENT) && good(receipt, RECEIPT);
+	return plain && contextIsUsable(context) && good(agent, AGENT) && good(receipt, RECEIPT, TEXT_RECEIPT, DEFAULT_RECEIPT);
 }
 
 function brokenItem(input, out, index, binary) {
@@ -121,8 +139,9 @@ function brokenItem(input, out, index, binary) {
 	if (out.binary !== binary) return 'the binary data of the item was lost';
 	const answer = parsed(input.receipt);
 	if (!isText(asqavReceipt?.signatureId)) return 'a receipt without a signature id';
-	if (!isText(asqavReceipt.signature)) return 'a receipt without a signature';
+	if (!isSignature(asqavReceipt.signature)) return 'a receipt without a signature';
 	if (asqavReceipt.signatureId !== answer?.signature_id) return 'a receipt the server did not send';
+	if (JSON.stringify(asqavReceipt.signature) !== JSON.stringify(answer.signature)) return 'the signature changed';
 	return contextIsUsable(input.context) ? null : 'signed although the context is no object';
 }
 
@@ -187,6 +206,6 @@ async function main(argv) {
 	process.exitCode = Object.keys(result.findings).length > 0 ? 1 : 0;
 }
 
-module.exports = { AGENT, RECEIPT, run, fuzz };
+module.exports = { AGENT, RECEIPT, TEXT_RECEIPT, DEFAULT_RECEIPT, run, fuzz };
 
 if (require.main === module) main(process.argv.slice(2));
