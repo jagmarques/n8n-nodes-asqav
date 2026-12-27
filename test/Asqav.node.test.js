@@ -169,3 +169,20 @@ test('continueOnFail passes failing item through with an error field', async () 
 	assert.strictEqual(out[0].json.asqavReceipt, undefined);
 	assert.strictEqual(out[1].json.asqavReceipt.signatureId, 'sig_2');
 });
+
+test('names the missing signature when the answer has none', async () => {
+	const sdkPath = require.resolve('@asqav/sdk', { paths: [PKG_ROOT] });
+	for (const signature of [null, {}, { alg: 'ML-DSA-65', kid: 'issuer-1' }]) {
+		require.cache[sdkPath].exports.Agent.create = async () => ({
+			sign: async () => ({ signatureId: 'sig_1', signature }),
+		});
+		const ctx = makeContext({
+			items: [{ json: {} }],
+			credentials: { apiKey: 'sk' },
+			continueOnFail: true,
+			params: [{ actionType: 'api:call', context: {}, options: {} }],
+		});
+		const [[item]] = await new Asqav().execute.call(ctx);
+		assert.strictEqual(item.json.error, 'Asqav answered without a signature');
+	}
+});
