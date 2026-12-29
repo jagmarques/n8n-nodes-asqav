@@ -76,10 +76,16 @@ function installSdkMock() {
 	require.cache[sdkPath] = cached;
 }
 
-installSdkMock();
+function makeNode() {
+	installSdkMock();
+	const { Asqav } = require(path.join(PKG_ROOT, 'dist/nodes/Asqav/Asqav.node.js'));
+	return new Asqav();
+}
 
-// Require the compiled node AFTER the mock is in the cache
-const { Asqav } = require(path.join(PKG_ROOT, 'dist/nodes/Asqav/Asqav.node.js'));
+test('NEGCTL a signed item with no decision is ineligible for a receipt', () => {
+	const { permitsAction } = require('../nodes/Asqav/decision.ts');
+	assert.strictEqual(permitsAction({ signatureId: 'sig_1', signature: 's' }), false);
+});
 
 // --- Minimal IExecuteFunctions harness ---
 function makeContext({ items, params, credentials, continueOnFail }) {
@@ -119,7 +125,7 @@ test('signs two input items and attaches the mocked receipt to each', async () =
 		],
 	});
 
-	const node = new Asqav();
+	const node = makeNode();
 	const result = await node.execute.call(ctx);
 
 	assert.strictEqual(result.length, 1);
@@ -159,7 +165,7 @@ test('parses a JSON string context value', async () => {
 		continueOnFail: false,
 		params: [{ actionType: 'api:call', context: '{"k":"v"}', options: {} }],
 	});
-	const node = new Asqav();
+	const node = makeNode();
 	const result = await node.execute.call(ctx);
 	assert.strictEqual(result[0][0].json.asqavReceipt.signatureId, 'sig_1');
 	assert.deepStrictEqual(signCalls[0].context, { k: 'v' });
@@ -195,7 +201,7 @@ test('continueOnFail passes failing item through with an error field', async () 
 		],
 	});
 
-	const node = new Asqav();
+	const node = makeNode();
 	const result = await node.execute.call(ctx);
 	const out = result[0];
 
@@ -254,7 +260,7 @@ test('deny receipt fails only that item; permit and allow pass', async () => {
 		],
 	});
 
-	const node = new Asqav();
+	const node = makeNode();
 	const result = await node.execute.call(ctx);
 	const out = result[0];
 
@@ -284,7 +290,7 @@ test('deny receipt throws when continueOnFail is false', async () => {
 		params: [{ actionType: 'api:call', context: {}, options: {} }],
 	});
 
-	const node = new Asqav();
+	const node = makeNode();
 	await assert.rejects(node.execute.call(ctx), /policy decision blocked.*deny/);
 });
 
@@ -292,7 +298,7 @@ test('agent cache is execution-scoped: reused per key and name, recreated for a 
 	resetMock();
 
 	const run = (apiKey, agentNames) =>
-		new Asqav().execute.call(
+		makeNode().execute.call(
 			makeContext({
 				items: agentNames.map(() => ({ json: {} })),
 				credentials: { apiKey },
@@ -333,7 +339,7 @@ test('items with missing and non-permitting decisions carry no receipt', async (
 			continueOnFail: true,
 			params: [{ actionType: 'api:call', context: {}, options: {} }],
 		});
-		const [[item]] = await new Asqav().execute.call(ctx);
+		const [[item]] = await makeNode().execute.call(ctx);
 		assert.strictEqual(item.json.asqavReceipt, undefined);
 		assert.match(item.json.error, /policy decision blocked/);
 		assert.ok(item.json.error.endsWith(result.policyDecision ?? 'missing'));
@@ -350,7 +356,7 @@ test('names the missing signature when the answer has none', async () => {
 			continueOnFail: true,
 			params: [{ actionType: 'api:call', context: {}, options: {} }],
 		});
-		const [[item]] = await new Asqav().execute.call(ctx);
+		const [[item]] = await makeNode().execute.call(ctx);
 		assert.strictEqual(item.json.error, 'Asqav answered without a signature');
 	}
 });
