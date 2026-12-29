@@ -7,6 +7,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { AsqavClient } from '@asqav/sdk';
+import { permitsAction } from './decision';
 
 function hashKey(apiKey: string): string {
 	let h1 = 0xdeadbeef;
@@ -192,8 +193,8 @@ export class Asqav implements INodeType {
 					});
 				}
 
-				const policyDecision = res.policyDecision ?? res.decision;
-				if ((policyDecision === 'allow' ? 'permit' : policyDecision) !== 'permit') {
+				if (!permitsAction(res)) {
+					const policyDecision = res.policyDecision ?? res.decision;
 					throw new NodeOperationError(
 						this.getNode(),
 						`Asqav policy decision blocked this action: ${policyDecision ?? 'missing'}`,

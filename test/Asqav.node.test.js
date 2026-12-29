@@ -323,7 +323,7 @@ test('agent cache is execution-scoped: reused per key and name, recreated for a 
 	assert.strictEqual(initCalls.length, 0);
 });
 
-test('NEGCTL blocks missing and non-permitting decisions without returning a receipt', async () => {
+test('items with missing and non-permitting decisions carry no receipt', async () => {
 	resetMock();
 	for (const result of [{}, { policyDecision: 'none' }, { policyDecision: 'rate_limit', decision: 'allow' }]) {
 		mockBehavior.signImpl = async () => ({ signatureId: 'sig_1', signature: 's', ...result });
