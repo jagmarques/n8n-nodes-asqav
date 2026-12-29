@@ -322,3 +322,35 @@ test('agent cache is execution-scoped: reused per key and name, recreated for a 
 	]);
 	assert.strictEqual(initCalls.length, 0);
 });
+
+test('NEGCTL blocks missing and non-permitting decisions without returning a receipt', async () => {
+	resetMock();
+	for (const result of [{}, { policyDecision: 'none' }, { policyDecision: 'rate_limit', decision: 'allow' }]) {
+		mockBehavior.signImpl = async () => ({ signatureId: 'sig_1', signature: 's', ...result });
+		const ctx = makeContext({
+			items: [{ json: {} }],
+			credentials: { apiKey: 'sk' },
+			continueOnFail: true,
+			params: [{ actionType: 'api:call', context: {}, options: {} }],
+		});
+		const [[item]] = await new Asqav().execute.call(ctx);
+		assert.strictEqual(item.json.asqavReceipt, undefined);
+		assert.match(item.json.error, /policy decision blocked/);
+		assert.ok(item.json.error.endsWith(result.policyDecision ?? 'missing'));
+	}
+});
+
+test('names the missing signature when the answer has none', async () => {
+	resetMock();
+	for (const signature of [null, {}, { alg: 'ML-DSA-65', kid: 'issuer-1' }]) {
+		mockBehavior.signImpl = async () => ({ signatureId: 'sig_1', signature, policyDecision: 'permit' });
+		const ctx = makeContext({
+			items: [{ json: {} }],
+			credentials: { apiKey: 'sk' },
+			continueOnFail: true,
+			params: [{ actionType: 'api:call', context: {}, options: {} }],
+		});
+		const [[item]] = await new Asqav().execute.call(ctx);
+		assert.strictEqual(item.json.error, 'Asqav answered without a signature');
+	}
+});

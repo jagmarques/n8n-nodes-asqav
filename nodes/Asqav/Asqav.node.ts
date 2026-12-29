@@ -1,5 +1,6 @@
 import type {
 	IExecuteFunctions,
+	INode,
 	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
@@ -18,6 +19,27 @@ function hashKey(apiKey: string): string {
 	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
 	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
 	return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+const isText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+
+const isSignature = (value: unknown): boolean =>
+	isText(value) ||
+	['alg', 'kid', 'sig'].every((part) => isText((value as Record<string, unknown> | null)?.[part]));
+
+function parseContext(value: unknown, node: INode, itemIndex: number): Record<string, unknown> {
+	if (value === undefined || value === null) return {};
+	if (typeof value === 'string' && value.trim() === '') return {};
+	const context: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+	if (typeof context !== 'object' || context === null || Array.isArray(context)) {
+		throw new NodeOperationError(node, 'Context must be a JSON object', { itemIndex });
+	}
+	return context as Record<string, unknown>;
+}
+
+function withText(error: unknown): Error {
+	if (error instanceof Error && isText(error.message)) return error;
+	return new Error('Asqav refused the action without a reason', { cause: error });
 }
 
 export class Asqav implements INodeType {
@@ -130,23 +152,17 @@ export class Asqav implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
 				const actionType = this.getNodeParameter('actionType', itemIndex) as string;
-				const contextParam = this.getNodeParameter('context', itemIndex, {}) as
-					| Record<string, unknown>
-					| string;
+				const context = parseContext(
+					this.getNodeParameter('context', itemIndex, {}),
+					this.getNode(),
+					itemIndex,
+				);
 				const options = this.getNodeParameter('options', itemIndex, {}) as {
 					agentName?: string;
 					receiptType?: string;
 					riskClass?: string;
 					complianceMode?: boolean;
 				};
-
-				let context: Record<string, unknown> = {};
-				if (typeof contextParam === 'string') {
-					const trimmed = contextParam.trim();
-					context = trimmed === '' ? {} : (JSON.parse(trimmed) as Record<string, unknown>);
-				} else if (contextParam && typeof contextParam === 'object') {
-					context = contextParam;
-				}
 
 				const agentName = options.agentName ?? 'n8n';
 				const cacheKey = `${keyHash}:${agentName}`;
@@ -170,6 +186,11 @@ export class Asqav implements INodeType {
 				}
 
 				const res = await agent.sign(signOptions);
+				if (!isText(res.signatureId) || !isSignature(res.signature)) {
+					throw new NodeOperationError(this.getNode(), 'Asqav answered without a signature', {
+						itemIndex,
+					});
+				}
 
 				const policyDecision = res.policyDecision ?? res.decision;
 				if ((policyDecision === 'allow' ? 'permit' : policyDecision) !== 'permit') {
@@ -188,15 +209,16 @@ export class Asqav implements INodeType {
 					newItem.binary = items[itemIndex].binary;
 				}
 				returnData.push(newItem);
-			} catch (error) {
+			} catch (caught) {
+				const error = withText(caught);
 				if (this.continueOnFail()) {
 					returnData.push({
-						json: { ...items[itemIndex].json, error: (error as Error).message },
+						json: { ...items[itemIndex].json, error: error.message },
 						pairedItem: { item: itemIndex },
 					});
 					continue;
 				}
-				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex });
+				throw new NodeOperationError(this.getNode(), error, { itemIndex });
 			}
 		}
 
