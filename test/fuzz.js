@@ -21,6 +21,7 @@ const AGENT = {
 	created_at: 0,
 };
 const TEXT_RECEIPT = {
+	policy_decision: 'permit',
 	signature: 'c2ln',
 	signature_id: 'sig-1',
 	action_id: 'act-1',
