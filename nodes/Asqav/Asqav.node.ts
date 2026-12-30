@@ -5,7 +5,7 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { Agent, init } from '@asqav/sdk';
+import { AsqavClient } from '@asqav/sdk';
 
 export class Asqav implements INodeType {
 	description: INodeTypeDescription = {
@@ -110,9 +110,8 @@ export class Asqav implements INodeType {
 		const credentials = await this.getCredentials('asqavApi');
 		const apiKey = credentials.apiKey as string;
 
-		// init() sets module-global SDK config; call it per execution because the
-		// config is mutable global state that another node could have changed
-		init({ apiKey });
+		// Connection-scoped client keeps concurrent executions' credentials apart.
+		const client = new AsqavClient({ apiKey });
 
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
@@ -135,7 +134,7 @@ export class Asqav implements INodeType {
 					context = contextParam;
 				}
 
-				const agent = await Agent.create({ name: options.agentName ?? 'n8n' });
+				const agent = await client.createAgent({ name: options.agentName ?? 'n8n' });
 
 				const signOptions: Parameters<typeof agent.sign>[0] = { actionType, context };
 				if (options.receiptType) {
