@@ -1,4 +1,5 @@
 import type {
+	IDataObject,
 	IExecuteFunctions,
 	INode,
 	INodeExecutionData,
@@ -213,10 +214,10 @@ export class Asqav implements INodeType {
 			} catch (caught) {
 				const error = withText(caught);
 				if (this.continueOnFail()) {
-					returnData.push({
-						json: { ...items[itemIndex].json, error: error.message },
-						pairedItem: { item: itemIndex },
-					});
+					const json: IDataObject = { ...items[itemIndex].json, error: error.message };
+					// A receipt from an earlier node does not cover a failed item
+					delete json.asqavReceipt;
+					returnData.push({ json, pairedItem: { item: itemIndex } });
 					continue;
 				}
 				throw new NodeOperationError(this.getNode(), error, { itemIndex });

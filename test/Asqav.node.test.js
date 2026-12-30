@@ -82,11 +82,6 @@ function makeNode() {
 	return new Asqav();
 }
 
-test('NEGCTL a signed item with no decision is ineligible for a receipt', () => {
-	const { permitsAction } = require('../nodes/Asqav/decision.ts');
-	assert.strictEqual(permitsAction({ signatureId: 'sig_1', signature: 's' }), false);
-});
-
 // --- Minimal IExecuteFunctions harness ---
 function makeContext({ items, params, credentials, continueOnFail }) {
 	return {
@@ -329,21 +324,38 @@ test('agent cache is execution-scoped: reused per key and name, recreated for a 
 	assert.strictEqual(initCalls.length, 0);
 });
 
-test('items with missing and non-permitting decisions carry no receipt', async () => {
+test('NEGCTL an item without a permitting decision is rejected and keeps no receipt', async () => {
 	resetMock();
-	for (const result of [{}, { policyDecision: 'none' }, { policyDecision: 'rate_limit', decision: 'allow' }]) {
+	for (const result of [{}, { policyDecision: 'deny' }, { policyDecision: 'none' }, { policyDecision: 'rate_limit' }]) {
 		mockBehavior.signImpl = async () => ({ signatureId: 'sig_1', signature: 's', ...result });
 		const ctx = makeContext({
-			items: [{ json: {} }],
+			items: [{ json: { a: 1, asqavReceipt: { signatureId: 'sig_earlier' } } }],
 			credentials: { apiKey: 'sk' },
 			continueOnFail: true,
 			params: [{ actionType: 'api:call', context: {}, options: {} }],
 		});
 		const [[item]] = await makeNode().execute.call(ctx);
-		assert.strictEqual(item.json.asqavReceipt, undefined);
 		assert.match(item.json.error, /policy decision blocked/);
 		assert.ok(item.json.error.endsWith(result.policyDecision ?? 'missing'));
+		assert.deepStrictEqual(Object.keys(item.json), ['a', 'error']);
 	}
+});
+
+test('NEGCTL a deny policyDecision overrides an allow decision', async () => {
+	resetMock();
+	mockBehavior.signImpl = async () => ({
+		signatureId: 'sig_1',
+		signature: 's',
+		policyDecision: 'deny',
+		decision: 'allow',
+	});
+	const ctx = makeContext({
+		items: [{ json: {} }],
+		credentials: { apiKey: 'sk' },
+		continueOnFail: false,
+		params: [{ actionType: 'api:call', context: {}, options: {} }],
+	});
+	await assert.rejects(makeNode().execute.call(ctx), /policy decision blocked.*deny/);
 });
 
 test('names the missing signature when the answer has none', async () => {
