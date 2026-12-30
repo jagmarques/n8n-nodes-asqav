@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { permitsAction } = require('../nodes/Asqav/decision.ts');
+const { permitsAction } = require('../dist/nodes/Asqav/decision.js');
 
 test('requires an affirmative decision and gives policy precedence', () => {
 	assert.equal(permitsAction({}), false);
