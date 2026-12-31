@@ -2,7 +2,7 @@
 	"name": "n8n-nodes-asqav",
 	"version": "0.1.4",
 	"description": "n8n community node that signs workflow actions with Asqav, producing verifiable compliance receipts.",
-	"license": "MIT",
+	"license": "Elastic-2.0",
 	"homepage": "https://asqav.com",
 	"keywords": [
 		"n8n-community-node-package",
