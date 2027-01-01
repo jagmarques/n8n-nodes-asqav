@@ -402,6 +402,66 @@ test('NEGCTL a deny policyDecision overrides an allow decision', async () => {
 	await assert.rejects(makeNode().execute.call(ctx), /policy decision blocked.*deny/);
 });
 
+test('NEGCTL a deny decision or payload blocks even beside a permit policyDecision', async () => {
+	resetMock();
+	for (const result of [
+		{ policyDecision: 'permit', decision: 'deny' },
+		{ policyDecision: 'permit', decision: 'rate_limit' },
+		{ policyDecision: 'permit', payload: { decision: 'deny' } },
+	]) {
+		mockBehavior.signImpl = async () => ({ signatureId: 'sig_1', signature: 's', ...result });
+		const ctx = makeContext({
+			items: [{ json: { a: 1, asqavReceipt: { signatureId: 'sig_earlier' } } }],
+			credentials: { apiKey: 'sk' },
+			continueOnFail: true,
+			params: [{ actionType: 'api:call', context: {}, options: {} }],
+		});
+		const [[item]] = await makeNode().execute.call(ctx);
+		assert.match(item.json.error, /policy decision blocked.*(deny|rate_limit)/);
+		assert.deepStrictEqual(Object.keys(item.json), ['a', 'error']);
+	}
+
+	mockBehavior.signImpl = async () => ({
+		signatureId: 'sig_1',
+		signature: 's',
+		policyDecision: 'permit',
+		decision: 'deny',
+	});
+	const ctx = makeContext({
+		items: [{ json: { a: 1 } }],
+		credentials: { apiKey: 'sk' },
+		continueOnFail: false,
+		params: [{ actionType: 'api:call', context: {}, options: {} }],
+	});
+	await assert.rejects(makeNode().execute.call(ctx), /policy decision blocked.*permit\/deny/);
+});
+
+test('NEGCTL a missing API key fails without using the environment key', async () => {
+	resetMock();
+	const previous = process.env.ASQAV_API_KEY;
+	process.env.ASQAV_API_KEY = 'sk_env_fallback';
+	try {
+		for (const credentials of [{ apiKey: '' }, { apiKey: '  ' }, {}, { apiKey: null }, { apiKey: 123 }]) {
+			const ctx = makeContext({
+				items: [{ json: {} }],
+				credentials,
+				continueOnFail: true,
+				params: [{ actionType: 'api:call', context: {}, options: {} }],
+			});
+			await assert.rejects(
+				makeNode().execute.call(ctx),
+				(error) => /missing an API key/.test(error.message) && !error.message.includes('sk_env_fallback'),
+			);
+		}
+	} finally {
+		if (previous === undefined) delete process.env.ASQAV_API_KEY;
+		else process.env.ASQAV_API_KEY = previous;
+	}
+	assert.strictEqual(clientCalls.length, 0);
+	assert.strictEqual(initCalls.length, 0);
+	assert.strictEqual(agentCreateCalls.length, 0);
+});
+
 test('names the missing signature when the answer has none', async () => {
 	resetMock();
 	for (const signature of [null, {}, { alg: 'ML-DSA-65', kid: 'issuer-1' }]) {
