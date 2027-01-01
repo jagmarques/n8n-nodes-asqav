@@ -31,7 +31,7 @@ function makeAgent(apiKey, opts) {
 		async sign(signOptions) {
 			signCalls.push(signOptions);
 			if (mockBehavior.signImpl) {
-				return mockBehavior.signImpl(signOptions);
+				return mockBehavior.signImpl(signOptions, apiKey);
 			}
 			return {
 				signature: 'base64-sig',
@@ -65,6 +65,7 @@ function installSdkMock() {
 		},
 		Agent: {
 			async create(opts) {
+				await Promise.resolve();
 				return makeAgent(lastInitApiKey, opts);
 			},
 		},
@@ -287,6 +288,49 @@ test('deny receipt throws when continueOnFail is false', async () => {
 
 	const node = makeNode();
 	await assert.rejects(node.execute.call(ctx), /policy decision blocked.*deny/);
+});
+
+test('concurrent executions with different keys sign under their own credential', async () => {
+	resetMock();
+
+	const gates = {};
+	for (const apiKey of ['sk_alpha', 'sk_beta']) {
+		let release;
+		const promise = new Promise((resolve) => {
+			release = resolve;
+		});
+		gates[apiKey] = { promise, release };
+	}
+	mockBehavior.signImpl = async (_signOptions, apiKey) => {
+		await gates[apiKey].promise;
+		return { signatureId: `sig_${apiKey}`, signature: 's', policyDecision: 'permit' };
+	};
+
+	const start = (apiKey) =>
+		makeNode().execute.call(
+			makeContext({
+				items: [{ json: { key: apiKey } }],
+				credentials: { apiKey },
+				continueOnFail: false,
+				params: [{ actionType: 'api:call', context: {}, options: {} }],
+			}),
+		);
+
+	const alpha = start('sk_alpha');
+	const beta = start('sk_beta');
+	gates.sk_alpha.release();
+	gates.sk_beta.release();
+	const [[alphaItem]] = await alpha;
+	const [[betaItem]] = await beta;
+
+	assert.strictEqual(alphaItem.json.asqavReceipt.signatureId, 'sig_sk_alpha');
+	assert.strictEqual(betaItem.json.asqavReceipt.signatureId, 'sig_sk_beta');
+	assert.deepStrictEqual(clientCalls, [{ apiKey: 'sk_alpha' }, { apiKey: 'sk_beta' }]);
+	assert.deepStrictEqual(agentCreateCalls, [
+		{ apiKey: 'sk_alpha', name: 'n8n' },
+		{ apiKey: 'sk_beta', name: 'n8n' },
+	]);
+	assert.strictEqual(initCalls.length, 0);
 });
 
 test('agent cache is execution-scoped: reused per key and name, recreated for a different key', async () => {
