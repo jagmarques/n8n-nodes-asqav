@@ -1,63 +1,76 @@
 {
-	"name": "n8n-nodes-asqav",
-	"version": "0.1.4",
-	"description": "n8n community node that signs workflow actions with Asqav, producing verifiable compliance receipts.",
-	"license": "Elastic-2.0",
-	"homepage": "https://asqav.com",
-	"keywords": [
-		"n8n-community-node-package",
-		"asqav",
-		"compliance",
-		"audit",
-		"agent-governance"
-	],
-	"author": {
-		"name": "Asqav",
-		"email": "info@asqav.com"
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/jagmarques/n8n-nodes-asqav.git"
-	},
-	"scripts": {
-		"build": "n8n-node build",
-		"build:watch": "tsc --watch",
-		"dev": "n8n-node dev",
-		"lint": "n8n-node lint",
-		"lint:fix": "n8n-node lint --fix",
-		"release": "n8n-node release",
-		"test": "node --test test/*.test.js",
-		"prepublishOnly": "n8n-node prerelease",
-		"prepack": "node scripts/bundle-deps.mjs",
-		"postpack": "n8n-node build"
-	},
-	"files": [
-		"dist",
-		"CHANGELOG.md"
-	],
-	"n8n": {
-		"n8nNodesApiVersion": 1,
-		"strict": false,
-		"credentials": [
-			"dist/credentials/AsqavApi.credentials.js"
-		],
-		"nodes": [
-			"dist/nodes/Asqav/Asqav.node.js"
-		]
-	},
-	"devDependencies": {
-		"@asqav/sdk": "^0.10.15",
-		"@n8n/node-cli": "1.0.0",
-		"esbuild": "^0.28.2",
-		"eslint": "9.29.0",
-		"prettier": "3.8.3",
-		"release-it": "20.0.1",
-		"typescript": "5.9.3"
-	},
-	"peerDependencies": {
-		"n8n-workflow": "*"
-	},
-	"publishConfig": {
-		"access": "public"
-	}
+  "name": "n8n-nodes-asqav",
+  "version": "0.1.4",
+  "description": "n8n community node that signs workflow actions with Asqav, producing verifiable compliance receipts.",
+  "license": "Elastic-2.0",
+  "homepage": "https://asqav.com",
+  "keywords": [
+    "n8n-community-node-package",
+    "asqav",
+    "compliance",
+    "audit",
+    "agent-governance"
+  ],
+  "author": {
+    "name": "Asqav",
+    "email": "info@asqav.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jagmarques/n8n-nodes-asqav.git"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "n8n-node release",
+    "test": "node --test test/*.test.js",
+    "prepublishOnly": "n8n-node prerelease",
+    "prepack": "node scripts/bundle-deps.mjs",
+    "postpack": "n8n-node build"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": false,
+    "credentials": [
+      "dist/credentials/AsqavApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Asqav/Asqav.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@asqav/sdk": "^0.10.15",
+    "@n8n/node-cli": "1.8.2",
+    "esbuild": "^0.28.2",
+    "eslint": "9.29.0",
+    "prettier": "3.8.3",
+    "release-it": "20.0.1",
+    "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "overrides": {
+    "axios": "1.23.0",
+    "basic-ftp": "6.2.8",
+    "brace-expansion@^1.0.0": "1.1.22",
+    "brace-expansion@^2.0.0": "2.1.8",
+    "brace-expansion@^5.0.0": "5.1.6",
+    "ip-address": "10.7.8",
+    "js-yaml": "4.3.3",
+    "undici": "7.30.5",
+    "uuid": "11.1.1",
+    "css-what": "8.1.0",
+    "domutils": "4.1.0"
+  }
 }
