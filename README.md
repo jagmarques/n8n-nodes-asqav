@@ -1,10 +1,10 @@
 # n8n-nodes-asqav
 
-Stop a rogue agent before it acts, and prove what it tried. This is an n8n community node that sends each workflow action to Asqav for a policy decision before it commits, and attaches a verifiable record to the item.
+Gate a workflow action on an Asqav policy decision, and prove what it tried. This is an n8n community node that signs each workflow action with Asqav, stops the workflow when the policy decision is not a permit, and attaches a verifiable record to the item. The node is a gate, not the acting step: place it in the workflow immediately before the node that performs the governed action.
 
 Asqav governs the agents you wire through it. An agent that never routes through the governed path produces no receipt and is not detected.
 
-Asqav is an AI agent governance service. It checks the action against your policies and signs the outcome server-side with post-quantum ML-DSA cryptography. A permitted action returns a receipt you can verify independently. A denied action is refused at the API and leaves a forensic record of the attempt, never a permissive receipt. This node wraps the Asqav TypeScript SDK (`@asqav/sdk`).
+Asqav is an AI agent governance service. It checks the action against your policies and signs the outcome server-side with post-quantum ML-DSA cryptography. A permitted action returns a receipt you can verify independently. A denied action gets a deny outcome from Asqav and leaves a forensic record of the attempt, never a permissive receipt. This node wraps the Asqav TypeScript SDK (`@asqav/sdk`).
 
 This node is built and maintained by the Asqav team.
 
@@ -42,7 +42,8 @@ The node exposes a single operation, "Asqav: Sign Action". For every input item 
 
 1. Reads the configured action type and optional context.
 2. Creates an Asqav agent and calls `agent.sign(...)`.
-3. Appends the full signature response to `item.json.asqavReceipt`.
+3. Stops the item with an error when the response does not carry a permit decision.
+4. Appends the full signature response to `item.json.asqavReceipt`.
 
 The receipt object includes `signatureId`, `actionId`, `signature`, `verificationUrl`, `chainHash`, and `timestamp`.
 
@@ -56,7 +57,11 @@ The receipt object includes `signatureId`, `actionId`, `signature`, `verificatio
   - Risk Class: `low`, `medium`, `high`, or `unknown`
   - Compliance Mode, a boolean
 
-The node honours "Continue On Fail". When enabled, a failing item passes through with an `error` field instead of stopping the workflow.
+The node honours "Continue On Fail". When enabled, a failing or denied item passes through without an `asqavReceipt` and with an `error` field instead of stopping the workflow. Keep this option disabled when the node must stop a denied action.
+
+### Workflow placement
+
+The node does not perform or cancel the governed action itself. Place it immediately before the node that acts (for example an HTTP Request or database node). With "Continue On Fail" disabled, a denied item throws and downstream nodes do not run, so the action is gated. With it enabled, downstream nodes still run for that item.
 
 ## Credentials
 
@@ -76,7 +81,7 @@ An example template is included at [`workflows/sign-action-example.json`](workfl
 Manual Trigger -> Action (Set) -> Asqav: Sign Action -> NoOp
 ```
 
-Import it from the n8n canvas (Import from File), attach an Asqav API credential, and run. Each item leaving the Asqav node carries `asqavReceipt`.
+Import it from the n8n canvas (Import from File), attach an Asqav API credential, and run. Each permitted item leaving the Asqav node carries `asqavReceipt`. The Set node builds sample item data; to gate a real action, place Asqav: Sign Action before the node that performs it.
 
 ## Resources
 

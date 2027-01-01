@@ -8,7 +8,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { AsqavClient } from '@asqav/sdk';
-import { permitsAction } from './decision';
+import { decisionSummary, permitsAction } from './decision';
 
 function hashKey(apiKey: string): string {
 	let h1 = 0xdeadbeef;
@@ -145,9 +145,13 @@ export class Asqav implements INodeType {
 		const returnData: INodeExecutionData[] = [];
 
 		const credentials = await this.getCredentials('asqavApi');
-		const apiKey = credentials.apiKey as string;
+		const apiKey = credentials.apiKey;
+		// The SDK falls back to env and file keys on empty input, so require a key
+		if (typeof apiKey !== 'string' || apiKey.trim() === '') {
+			throw new NodeOperationError(this.getNode(), 'Asqav API credential is missing an API key');
+		}
 
-		const keyHash = hashKey(apiKey ?? '');
+		const keyHash = hashKey(apiKey);
 		const client = new AsqavClient({ apiKey });
 		const agentCache = new Map<string, ReturnType<typeof client.createAgent>>();
 
@@ -195,10 +199,9 @@ export class Asqav implements INodeType {
 				}
 
 				if (!permitsAction(res)) {
-					const policyDecision = res.policyDecision ?? res.decision;
 					throw new NodeOperationError(
 						this.getNode(),
-						`Asqav policy decision blocked this action: ${policyDecision ?? 'missing'}`,
+						`Asqav policy decision blocked this action: ${decisionSummary(res)}`,
 						{ itemIndex },
 					);
 				}
